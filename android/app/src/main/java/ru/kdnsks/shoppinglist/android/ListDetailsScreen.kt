@@ -14,6 +14,11 @@ import org.json.JSONException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextDecoration
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private data class ProductRow(
     val id: Long,
@@ -61,7 +66,37 @@ private suspend fun loadProducts(token: String, listId: Long): List<ProductRow> 
             connection.disconnect()
         }
     }
+private suspend fun setProductPurchased(
+    token: String,
+    productId: Long,
+    purchased: Boolean
+) {
+    withContext(Dispatchers.IO) {
+        val url = URL("http://10.0.2.2:8080/api/items/$productId/purchased")
+        val connection = url.openConnection() as HttpURLConnection
 
+        try {
+            connection.requestMethod = "PATCH"
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Content-Type", "application/json")
+
+            val body = JSONObject().put("purchased", purchased)
+            connection.outputStream.bufferedWriter(Charsets.UTF_8).use {
+                it.write(body.toString())
+            }
+
+            val status = connection.responseCode
+            if (status != 200) {
+                throw IOException("Не удалось изменить отметку. HTTP $status")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
 @Composable
 fun ListDetailsScreen(
     token: String,
@@ -73,6 +108,28 @@ fun ListDetailsScreen(
     var loading by remember(listId) { mutableStateOf(true) }
     var error by remember(listId) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var updating by remember(listId) { mutableStateOf(false) }
+    var updateError by remember(listId) { mutableStateOf<String?>(null) }
+
+    fun changePurchased(productId: Long, checked: Boolean) {
+        if (updating || loading) return
+
+        updating = true
+        updateError = null
+        scope.launch {
+            try {
+                setProductPurchased(token, productId, checked)
+            } catch (e: IOException) {
+                updateError = e.localizedMessage ?: "Не удалось связаться с сервером"
+            } finally {
+                // Перечитываем фактическую отметку, в том числе после сбоя связи.
+                loading = true
+                attempt++
+                updating = false
+            }
+        }
+    }
     var addingProduct by remember(listId) { mutableStateOf(false) }
 
     if (addingProduct) {
@@ -113,6 +170,9 @@ fun ListDetailsScreen(
         Button(onClick = { addingProduct = true }) {
             Text("Добавить товар")
         }
+        updateError?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error)
+        }
         when {
             loading -> CircularProgressIndicator()
             error != null -> {
@@ -123,15 +183,35 @@ fun ListDetailsScreen(
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 products.groupBy { it.category }.forEach { (category, rows) ->
                     item { Text(category, style = MaterialTheme.typography.titleMedium) }
-                    rows.forEach { product ->
+                    rows.sortedBy { it.purchased }.forEach { product ->
                         item(key = product.id) {
                             Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(16.dp)) {
-                                    Text(product.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("Количество: ${product.quantity} ${product.unit}")
-                                    Text(product.lineTotal?.let { "Стоимость: $it ₽" }
-                                        ?: "Цена не указана")
-                                    if (product.purchased) Text("Куплено")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = product.purchased,
+                                        enabled = !updating,
+                                        onCheckedChange = { checked ->
+                                            changePurchased(product.id, checked)
+                                        }
+                                    )
+
+                                    Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                                        Text(
+                                            text = product.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            textDecoration = if (product.purchased) {
+                                                TextDecoration.LineThrough
+                                            } else {
+                                                TextDecoration.None
+                                            }
+                                        )
+                                        Text("Количество: ${product.quantity} ${product.unit}")
+                                        Text(product.lineTotal?.let { "Стоимость: $it ₽" } ?: "Цена не указана")
+                                        if (product.purchased) Text("Куплено")
+                                    }
                                 }
                             }
                         }
