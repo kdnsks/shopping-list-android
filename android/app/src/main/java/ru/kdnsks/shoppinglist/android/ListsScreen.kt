@@ -15,6 +15,7 @@ import org.json.JSONException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.compose.runtime.saveable.rememberSaveable
 
 private data class ShoppingListRow(
     val id: Long,
@@ -60,15 +61,19 @@ private suspend fun loadLists(token: String): List<ShoppingListRow> =
 
 @Composable
 fun ListsScreen(token: String) {
-    var selectedList by remember(token) { mutableStateOf<ShoppingListRow?>(null) }
-    val current = selectedList
+    var selectedListId by rememberSaveable(token) { mutableStateOf<Long?>(null) }
+    var selectedListName by rememberSaveable(token) { mutableStateOf("") }
 
-    if (current != null) {
+    val openListId = selectedListId
+    if (openListId != null) {
         ListDetailsScreen(
             token = token,
-            listId = current.id,
-            listName = current.name,
-            onBack = { selectedList = null }
+            listId = openListId,
+            listName = selectedListName,
+            onBack = {
+                selectedListId = null
+                selectedListName = ""
+            }
         )
         return
     }
@@ -119,7 +124,10 @@ fun ListsScreen(token: String) {
             ) {
                 items(lists, key = { it.id }) { list ->
                     Card(
-                        onClick = { selectedList = list },
+                        onClick = {
+                            selectedListName = list.name
+                            selectedListId = list.id
+                        },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
