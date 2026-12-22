@@ -75,7 +75,7 @@ private suspend fun deleteShoppingList(token: String, listId: Long) {
 }
 
 @Composable
-fun ListsScreen(token: String) {
+fun ListsScreen(token: String, onLogout: () -> Unit) {
     var selectedListId by rememberSaveable(token) { mutableStateOf<Long?>(null) }
     var selectedListName by rememberSaveable(token) { mutableStateOf("") }
 
@@ -139,7 +139,23 @@ fun ListsScreen(token: String) {
         modifier = Modifier.fillMaxSize().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Мои списки", style = MaterialTheme.typography.headlineLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Мои списки",
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.weight(1f)
+            )
+
+            TextButton(
+                onClick = onLogout,
+                enabled = pendingId == null
+            ) {
+                Text("Выйти")
+            }
+        }
 
         if (pendingId == null) {
             CreateListButton(token = token, onCreated = { attempt++ })
