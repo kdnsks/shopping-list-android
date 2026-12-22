@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import androidx.compose.foundation.clickable
 
 data class ProductRow(
     val id: Long,
@@ -142,6 +143,9 @@ fun ListDetailsScreen(
     var loading by remember(listId) { mutableStateOf(true) }
     var error by remember(listId) { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    var collapsedCategories by rememberSaveable(listId) {
+        mutableStateOf(arrayListOf<String>())
+    }
     val scope = rememberCoroutineScope()
     var updating by remember(listId) { mutableStateOf(false) }
     var updateError by remember(listId) { mutableStateOf<String?>(null) }
@@ -285,8 +289,41 @@ fun ListDetailsScreen(
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 products.filterNot { it.id == pendingId }
                     .groupBy { it.category }
-                    .forEach { (category, rows) ->
-                    item { Text(category, style = MaterialTheme.typography.titleMedium) }
+                    .forEach categoryGroup@{ (category, rows) ->
+                        val isCollapsed = category in collapsedCategories
+
+                        item(key = "category:$category") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(
+                                        onClickLabel = if (isCollapsed) {
+                                            "Развернуть категорию"
+                                        } else {
+                                            "Свернуть категорию"
+                                        }
+                                    ) {
+                                        val updated = ArrayList(collapsedCategories)
+                                        if (isCollapsed) {
+                                            updated.remove(category)
+                                        } else {
+                                            updated.add(category)
+                                        }
+                                        collapsedCategories = updated
+                                    }
+                                    .padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$category (${rows.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(if (isCollapsed) "▸" else "▾")
+                            }
+                        }
+
+                        if (isCollapsed) return@categoryGroup
                     rows.sortedBy { it.purchased }.forEach { product ->
                         item(key = product.id) {
                             var dragX by remember(product.id) { mutableFloatStateOf(0f) }
