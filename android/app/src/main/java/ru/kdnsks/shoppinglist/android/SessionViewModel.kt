@@ -12,4 +12,8 @@ class SessionViewModel : ViewModel() {
     fun onLoginSuccess(value: String) {
         token = value
     }
+
+    fun logout() {
+        token = null
+    }
 }

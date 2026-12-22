@@ -44,7 +44,10 @@ fun LoginRoute(session: SessionViewModel, modifier: Modifier = Modifier) {
     }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (token != null) {
-            ListsScreen(token = token.orEmpty())
+            ListsScreen(
+                token = token.orEmpty(),
+                onLogout = session::logout
+            )
         } else {
             LoginScreen(
                 busy = loading,
