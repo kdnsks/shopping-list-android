@@ -51,13 +51,18 @@ private suspend fun loadCategories(token: String): List<ProductCategory> =
             connection.disconnect()
         }
     }
-private suspend fun saveProduct(token: String, listId: Long, body: JSONObject) =
-    withContext(Dispatchers.IO) {
-        val url = URL("http://10.0.2.2:8080/api/lists/$listId/items")
+private suspend fun saveProduct(
+    token: String,
+    listId: Long,
+    productId: Long?,
+    body: JSONObject
+) = withContext(Dispatchers.IO) {
+    val path = if (productId == null) "/api/lists/$listId/items" else "/api/items/$productId"
+    val url = URL("http://10.0.2.2:8080$path")
         val connection = url.openConnection() as HttpURLConnection
 
         try {
-            connection.requestMethod = "POST"
+            connection.requestMethod = if (productId == null) "POST" else "PUT"
             connection.connectTimeout = 10_000
             connection.readTimeout = 10_000
             connection.doOutput = true
@@ -69,7 +74,8 @@ private suspend fun saveProduct(token: String, listId: Long, body: JSONObject) =
             }
 
             val status = connection.responseCode
-            if (status != 201) {
+            val expectedStatus = if (productId == null) 201 else 200
+            if (status != expectedStatus) {
                 throw IOException("Не удалось сохранить товар. HTTP $status")
             }
         } finally {
@@ -82,18 +88,19 @@ fun AddProductScreen(
     token: String,
     listId: Long,
     onBack: () -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    product: ProductRow? = null
 ) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var quantity by rememberSaveable { mutableStateOf("1") }
-    var unit by rememberSaveable { mutableStateOf("шт") }
-    var price by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable(product?.id) { mutableStateOf(product?.name.orEmpty()) }
+    var quantity by rememberSaveable(product?.id) { mutableStateOf(product?.quantity ?: "1") }
+    var unit by rememberSaveable(product?.id) { mutableStateOf(product?.unit ?: "шт") }
+    var price by rememberSaveable(product?.id) { mutableStateOf(product?.price.orEmpty()) }
     var menuOpen by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var categories by remember(token) { mutableStateOf(emptyList<ProductCategory>()) }
-    var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var categoryId by rememberSaveable(product?.id) { mutableStateOf(product?.categoryId) }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     var categoriesLoading by remember { mutableStateOf(true) }
     var categoryError by remember { mutableStateOf<String?>(null) }
@@ -129,7 +136,10 @@ fun AddProductScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         TextButton(onClick = onBack, enabled = !saving) { Text("← К списку") }
-        Text("Новый товар", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            text = if (product == null) "Новый товар" else "Редактирование товара",
+            style = MaterialTheme.typography.headlineMedium
+        )
 
         OutlinedTextField(
             value = name,
@@ -230,12 +240,12 @@ fun AddProductScreen(
                         .put("name", name.trim())
                         .put("quantity", quantityText)
                         .put("unit", unit)
-                    if (priceText.isNotEmpty()) body.put("price", priceText)
-                    categoryId?.let { body.put("categoryId", it) }
+                    body.put("price", if (priceText.isEmpty()) JSONObject.NULL else priceText)
+                    body.put("categoryId", categoryId ?: JSONObject.NULL)
 
                     scope.launch {
                         try {
-                            saveProduct(token, listId, body)
+                            saveProduct(token, listId, product?.id, body)
                             onSaved()
                         } catch (e: IOException) {
                             error = e.localizedMessage ?: "Не удалось связаться с сервером"

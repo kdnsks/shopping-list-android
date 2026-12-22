@@ -19,16 +19,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextDecoration
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import androidx.compose.runtime.saveable.rememberSaveable
+import android.os.SystemClock
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-private data class ProductRow(
+data class ProductRow(
     val id: Long,
     val name: String,
     val category: String,
+    val categoryId: Long?,
     val quantity: String,
     val unit: String,
+    val price: String?,
     val lineTotal: String?,
     val purchased: Boolean
-)
+) : java.io.Serializable
 
 private suspend fun loadProducts(token: String, listId: Long): List<ProductRow> =
     withContext(Dispatchers.IO) {
@@ -58,6 +70,8 @@ private suspend fun loadProducts(token: String, listId: Long): List<ProductRow> 
                     category = row.optString("categoryName", "Без категории"),
                     quantity = row.getString("quantity"),
                     unit = row.getString("unit"),
+                    categoryId = if (row.isNull("categoryId")) null else row.getLong("categoryId"),
+                    price = if (row.isNull("price")) null else row.getString("price"),
                     lineTotal = if (row.isNull("lineTotal")) null else row.getString("lineTotal"),
                     purchased = row.getBoolean("purchased")
                 )
@@ -66,6 +80,26 @@ private suspend fun loadProducts(token: String, listId: Long): List<ProductRow> 
             connection.disconnect()
         }
     }
+private suspend fun deleteProduct(token: String, productId: Long) {
+    withContext(Dispatchers.IO) {
+        val url = URL("http://10.0.2.2:8080/api/items/$productId")
+        val connection = url.openConnection() as HttpURLConnection
+
+        try {
+            connection.requestMethod = "DELETE"
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+
+            val status = connection.responseCode
+            if (status != 204) {
+                throw IOException("Не удалось удалить товар. HTTP $status")
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
 private suspend fun setProductPurchased(
     token: String,
     productId: Long,
@@ -111,7 +145,37 @@ fun ListDetailsScreen(
     val scope = rememberCoroutineScope()
     var updating by remember(listId) { mutableStateOf(false) }
     var updateError by remember(listId) { mutableStateOf<String?>(null) }
+    var pendingId by rememberSaveable(listId) { mutableStateOf<Long?>(null) }
+    var pendingName by rememberSaveable(listId) { mutableStateOf("") }
+    var deleteAt by rememberSaveable(listId) { mutableLongStateOf(0L) }
+    var deleting by remember { mutableStateOf(false) }
 
+    fun beginDelete(product: ProductRow) {
+        if (pendingId != null || updating || loading) return
+
+        updateError = null
+        pendingName = product.name
+        deleteAt = SystemClock.elapsedRealtime() + 5_000L
+        pendingId = product.id
+    }
+
+    LaunchedEffect(listId, pendingId) {
+        val id = pendingId ?: return@LaunchedEffect
+        delay((deleteAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+
+        deleting = true
+        try {
+            deleteProduct(token, id)
+            products = products.filterNot { it.id == id }
+        } catch (e: IOException) {
+            updateError = e.localizedMessage ?: "Не удалось удалить товар"
+        } finally {
+            pendingId = null
+            pendingName = ""
+            deleting = false
+            attempt++
+        }
+    }
     fun changePurchased(productId: Long, checked: Boolean) {
         if (updating || loading) return
 
@@ -130,21 +194,31 @@ fun ListDetailsScreen(
             }
         }
     }
-    var addingProduct by remember(listId) { mutableStateOf(false) }
+    var addingProduct by rememberSaveable(listId) { mutableStateOf(false) }
+    var editingProduct by rememberSaveable(listId) { mutableStateOf<ProductRow?>(null) }
 
-    if (addingProduct) {
+    if (addingProduct || editingProduct != null) {
         AddProductScreen(
             token = token,
             listId = listId,
-            onBack = { addingProduct = false },
+            product = editingProduct,
+            onBack = {
+                addingProduct = false
+                editingProduct = null
+            },
             onSaved = {
                 addingProduct = false
+                editingProduct = null
                 attempt++
             }
         )
         return
     }
-    BackHandler(onBack = onBack)
+    BackHandler {
+        if (pendingId == null) {
+            onBack()
+        }
+    }
 
     LaunchedEffect(token, listId, attempt) {
         loading = true
@@ -164,11 +238,39 @@ fun ListDetailsScreen(
         modifier = Modifier.fillMaxSize().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TextButton(onClick = onBack) { Text("← Мои списки") }
+        TextButton(
+            onClick = onBack,
+            enabled = pendingId == null
+        ) {
+            Text("← Мои списки")
+        }
+
         Text(listName, style = MaterialTheme.typography.headlineMedium)
 
-        Button(onClick = { addingProduct = true }) {
+        Button(
+            onClick = { addingProduct = true },
+            enabled = pendingId == null
+        ) {
             Text("Добавить товар")
+        }
+        if (pendingId != null) {
+            Snackbar(
+                action = {
+                    if (!deleting) {
+                        TextButton(onClick = {
+                            pendingId = null
+                            pendingName = ""
+                        }) {
+                            Text("Отменить", color = MaterialTheme.colorScheme.inversePrimary)
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    if (deleting) "Удаляем «$pendingName»…"
+                    else "Товар «$pendingName» убран из списка"
+                )
+            }
         }
         updateError?.let { message ->
             Text(message, color = MaterialTheme.colorScheme.error)
@@ -181,18 +283,41 @@ fun ListDetailsScreen(
             }
             products.isEmpty() -> Text("В этом списке пока нет товаров")
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                products.groupBy { it.category }.forEach { (category, rows) ->
+                products.filterNot { it.id == pendingId }
+                    .groupBy { it.category }
+                    .forEach { (category, rows) ->
                     item { Text(category, style = MaterialTheme.typography.titleMedium) }
                     rows.sortedBy { it.purchased }.forEach { product ->
                         item(key = product.id) {
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            var dragX by remember(product.id) { mutableFloatStateOf(0f) }
+                            val threshold = with(LocalDensity.current) { 80.dp.toPx() }
+                            val dragState = rememberDraggableState { delta ->
+                                dragX = (dragX + delta).coerceIn(-threshold * 1.5f, 0f)
+                            }
+                            Card(
+                                onClick = { editingProduct = product },
+                                enabled = !updating && pendingId == null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .offset { IntOffset(dragX.roundToInt(), 0) }
+                                    .draggable(
+                                        state = dragState,
+                                        orientation = Orientation.Horizontal,
+                                        enabled = pendingId == null && !updating,
+                                        onDragStopped = {
+                                            val swiped = dragX <= -threshold
+                                            dragX = 0f
+                                            if (swiped) beginDelete(product)
+                                        }
+                                    )
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Checkbox(
                                         checked = product.purchased,
-                                        enabled = !updating,
+                                        enabled = !updating && pendingId == null,
                                         onCheckedChange = { checked ->
                                             changePurchased(product.id, checked)
                                         }
