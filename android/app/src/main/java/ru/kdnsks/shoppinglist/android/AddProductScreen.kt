@@ -18,7 +18,39 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
+import org.json.JSONException
 
+private data class ProductCategory(val id: Long, val name: String)
+
+private suspend fun loadCategories(token: String): List<ProductCategory> =
+    withContext(Dispatchers.IO) {
+        val url = URL("http://10.0.2.2:8080/api/categories")
+        val connection = url.openConnection() as HttpURLConnection
+
+        try {
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Accept", "application/json")
+
+            val status = connection.responseCode
+            if (status != 200) {
+                throw IOException("Не удалось загрузить категории. HTTP $status")
+            }
+
+            val response = connection.inputStream
+                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val array = JSONArray(response)
+
+            List(array.length()) { index ->
+                val row = array.getJSONObject(index)
+                ProductCategory(row.getLong("id"), row.getString("name"))
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
 private suspend fun saveProduct(token: String, listId: Long, body: JSONObject) =
     withContext(Dispatchers.IO) {
         val url = URL("http://10.0.2.2:8080/api/lists/$listId/items")
@@ -60,7 +92,26 @@ fun AddProductScreen(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    var categories by remember(token) { mutableStateOf(emptyList<ProductCategory>()) }
+    var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
+    var categoriesLoading by remember { mutableStateOf(true) }
+    var categoryError by remember { mutableStateOf<String?>(null) }
+    var categoryAttempt by remember { mutableIntStateOf(0) }
 
+    LaunchedEffect(token, categoryAttempt) {
+        categoriesLoading = true
+        categoryError = null
+        try {
+            categories = loadCategories(token)
+        } catch (e: IOException) {
+            categoryError = e.localizedMessage ?: "Не удалось загрузить категории"
+        } catch (e: JSONException) {
+            categoryError = "Не удалось прочитать категории из ответа сервера"
+        } finally {
+            categoriesLoading = false
+        }
+    }
     val quantityText = quantity.trim().replace(',', '.')
     val priceText = price.trim().replace(',', '.')
     val quantityValid = (quantityText.toBigDecimalOrNull()?.signum() ?: 0) > 0
@@ -122,6 +173,49 @@ fun AddProductScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        Box {
+            val selectedName = categories.firstOrNull { it.id == categoryId }?.name
+
+            OutlinedButton(
+                onClick = { categoryMenuOpen = true },
+                enabled = !saving && !categoriesLoading && categoryError == null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (categoriesLoading) "Загрузка категорий…"
+                    else "Категория: ${selectedName ?: "Без категории"} ▾"
+                )
+            }
+
+            DropdownMenu(
+                expanded = categoryMenuOpen,
+                onDismissRequest = { categoryMenuOpen = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Без категории") },
+                    onClick = {
+                        categoryId = null
+                        categoryMenuOpen = false
+                    }
+                )
+                categories.forEach { category ->
+                    DropdownMenuItem(
+                        text = { Text(category.name) },
+                        onClick = {
+                            categoryId = category.id
+                            categoryMenuOpen = false
+                        }
+                    )
+                }
+            }
+        }
+
+        categoryError?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { categoryAttempt++ }) {
+                Text("Загрузить категории ещё раз")
+            }
+        }
 
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
@@ -137,6 +231,7 @@ fun AddProductScreen(
                         .put("quantity", quantityText)
                         .put("unit", unit)
                     if (priceText.isNotEmpty()) body.put("price", priceText)
+                    categoryId?.let { body.put("categoryId", it) }
 
                     scope.launch {
                         try {
