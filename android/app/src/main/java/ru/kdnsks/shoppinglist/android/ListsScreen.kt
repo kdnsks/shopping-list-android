@@ -98,7 +98,10 @@ fun ListsScreen(token: String) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Мои списки", style = MaterialTheme.typography.headlineLarge)
-
+        CreateListButton(
+            token = token,
+            onCreated = { attempt++ }
+        )
         when {
             loading -> CircularProgressIndicator()
 
