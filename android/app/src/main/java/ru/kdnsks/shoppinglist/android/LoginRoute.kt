@@ -22,31 +22,34 @@ fun LoginRoute(session: SessionViewModel, modifier: Modifier = Modifier) {
     val token = session.token
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    fun authenticate(email: String, password: String, register: Boolean) {
+        if (loading) return
 
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                val token = requestToken(email, password, register)
+                session.onLoginSuccess(token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                error = e.localizedMessage ?: "Не удалось связаться с сервером"
+            } catch (e: org.json.JSONException) {
+                error = "Не удалось прочитать токен из ответа сервера"
+            } finally {
+                loading = false
+            }
+        }
+    }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (token != null) {
             ListsScreen(token = token.orEmpty())
         } else {
             LoginScreen(
-                onLogin = { email, password ->
-                    if (!loading) {
-                        loading = true
-                        error = null
-                        scope.launch {
-                            try {
-                                session.onLoginSuccess(requestToken(email, password))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: IOException) {
-                                error = e.localizedMessage ?: "Сервер недоступен"
-                            } catch (e: org.json.JSONException) {
-                                error = "Не удалось прочитать токен из ответа сервера"
-                            } finally {
-                                loading = false
-                            }
-                        }
-                    }
-                }
+                busy = loading,
+                onLogin = { email, password -> authenticate(email, password, false) },
+                onRegister = { email, password -> authenticate(email, password, true) }
             )
             if (loading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.BottomCenter))
@@ -58,9 +61,10 @@ fun LoginRoute(session: SessionViewModel, modifier: Modifier = Modifier) {
     }
 }
 
-private suspend fun requestToken(email: String, password: String): String =
+private suspend fun requestToken(email: String, password: String, register: Boolean): String =
     withContext(Dispatchers.IO) {
-        val url = URL("http://10.0.2.2:8080/api/auth/login")
+        val action = if (register) "register" else "login"
+        val url = URL("http://10.0.2.2:8080/api/auth/$action")
         val connection = url.openConnection() as HttpURLConnection
 
         try {
@@ -86,6 +90,8 @@ private suspend fun requestToken(email: String, password: String): String =
                     if (token.isBlank()) throw IOException("Сервер вернул пустой токен")
                     token
                 }
+                400 -> throw IOException("Проверь формат почты и введённые данные")
+                409 -> throw IOException("Эта почта уже зарегистрирована. Нажми «Войти».")
                 401 -> throw IOException("Проверь почту и пароль")
                 else -> throw IOException("Сервер вернул ошибку HTTP $status")
             }

@@ -16,7 +16,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun LoginScreen(
     modifier: Modifier = Modifier,
-    onLogin: (String, String) -> Unit
+    busy: Boolean,
+    onLogin: (String, String) -> Unit,
+    onRegister: (String, String) -> Unit
 ) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -58,11 +60,23 @@ fun LoginScreen(
 
             Button(
                 onClick = { onLogin(email.trim(), password) },
-                enabled = email.isNotBlank() && password.isNotEmpty(),
+                enabled = !busy && email.isNotBlank() && password.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Войти")
             }
+            OutlinedButton(
+                onClick = { onRegister(email.trim(), password) },
+                enabled = !busy && email.isNotBlank() && password.length >= 8,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Создать аккаунт")
+            }
+
+            Text(
+                text = "Для нового аккаунта нужен пароль от 8 символов.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
